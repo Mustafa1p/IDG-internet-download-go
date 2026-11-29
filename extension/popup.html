@@ -7,8 +7,40 @@
 :root{color-scheme:dark;font-family:"Segoe UI",system-ui,sans-serif;background:#0e1922;color:#e7f0f7}*{box-sizing:border-box}body{width:284px;margin:0;padding:18px}.status{display:flex;align-items:center;gap:12px}img{width:34px;height:34px}.text{min-width:0}#connection-status{font-size:14px;font-weight:600;line-height:1.5}#connection-detail{margin-top:3px;color:#a6bacb;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.indicator{width:7px;height:7px;background:#f6bd51;border-radius:50%;display:inline-block;margin-right:6px}.connected .indicator{background:#16d3b1}.offline .indicator{background:#f27880}
 </style>
 <style>
-.site{margin-top:16px;padding-top:16px;border-top:1px solid #344858}.site-heading{font-size:12px;color:#a6bacb}#site-host{margin:5px 0 10px;font-size:14px;font-weight:600;overflow-wrap:anywhere}#site-status{font-size:13px;color:#62e0a5;margin-bottom:10px}#site-status.paused{color:#f6bd51}button{width:100%;min-height:44px;border:1px solid #526b7e;border-radius:7px;background:#203746;color:#e7f0f7;font:600 13px "Segoe UI",sans-serif;cursor:pointer}button:hover{background:#2a485b}button:focus-visible{outline:2px solid #62e0a5;outline-offset:3px}button:disabled{opacity:.6;cursor:default}.hint{color:#a6bacb;font-size:12px;line-height:1.5;margin:10px 0 0}
+.site{margin-top:16px;padding-top:16px;border-top:1px solid #344858}.site-heading{font-size:12px;color:#a6bacb}#site-host{margin:5px 0 10px;font-size:14px;font-weight:600;overflow-wrap:anywhere}#site-status{font-size:13px;color:#62e0a5;margin-bottom:10px}#site-status.paused{color:#f6bd51}button{width:100%;min-height:44px;border:1px solid #526b7e;border-radius:7px;background:#203746;color:#e7f0f7;font:600 13px "Segoe UI",sans-serif;cursor:pointer}button:hover{background:#2a485b}button:focus-visible{outline:2px solid #62e0a5;outline-offset:3px}button:disabled{opacity:.6;cursor:default}#batch-discover{margin-top:8px}.hint{color:#a6bacb;font-size:12px;line-height:1.5;margin:10px 0 0}
+</style>
+<style>
+body:has(.batch:not([hidden])) #batch-discover{display:none}
+body:has(.batch:not([hidden])){width:420px;background:linear-gradient(160deg,#111f30,#0c1621 68%)}
+.batch{margin-top:16px;padding:15px;border:1px solid #39546b;border-radius:14px;background:#132438}
+.batch-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.batch h1{margin:0;font-size:17px;letter-spacing:-.025em}.batch-count{margin:4px 0 0;color:#acc4d8;font-size:12px}
+.batch button.subtle{width:auto;min-height:32px;padding:0 10px;font-size:12px}
+.batch-list{padding:0;margin:10px 0 0;max-height:286px;overflow:auto;list-style:none;scrollbar-color:#4e6c83 #132438}
+.batch-file{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 0;border-top:1px solid #30475c}
+.batch-file input,.batch-all input{width:16px;height:16px;accent-color:#64d9ff;margin:1px 0 0}
+input:focus-visible,.batch a:focus-visible{outline:2px solid #64d9ff;outline-offset:3px}
+.batch-name{display:block;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.batch-hint,.batch-size{display:block;margin-top:3px;color:#acc4d8;font-size:11px}
+.batch-size{margin-top:2px;white-space:nowrap;text-align:right}
+.batch a[hidden]{display:none}.batch a{display:inline-block;margin-top:4px;color:#83deff;font-size:12px}
+.batch-all[hidden]{display:none}.batch-all{display:flex;align-items:center;gap:9px;margin-top:13px;font-size:12px;color:#dceaf6}
+.batch-footer{margin-top:10px}.batch button.primary{background:#65d9ff;border-color:#65d9ff;color:#071b2b}
+.batch button.primary:hover:enabled{background:#9feaff}.batch-message{color:#bad2e5;font-size:12px;margin:8px 0 0;line-height:1.4}
+.batch-message:empty{display:none}.batch-hint.error{color:#ffb5a8}
 </style>
 </head>
-<body><main class="status" role="status" aria-live="polite"><img src="images/icon48.png" alt=""><div class="text"><div id="connection-status"><span class="indicator" aria-hidden="true"></span><span id="status-label">Connecting…</span></div><div id="connection-detail">Checking IDG</div></div></main><section class="site" aria-label="Current website"><div class="site-heading">CURRENT WEBSITE</div><div id="site-host">Checking website…</div><div id="site-status" role="status" aria-live="polite"></div><button id="site-toggle" type="button" aria-pressed="false" disabled>Pause on this website</button><p class="hint">Pausing hides IDG buttons and leaves downloads with your browser. Other websites keep working.</p></section><section id="page-check" class="site" hidden><div id="page-status" role="status"></div><button id="page-reload" type="button" hidden>Refresh this page</button><details><summary>Page diagnostics</summary><pre id="page-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px"></pre><button id="copy-diagnostics" type="button">Copy diagnostics</button></details></section><script src="popup.js"></script></body>
+<body><main class="status" role="status" aria-live="polite"><img src="images/icon48.png" alt=""><div class="text"><div id="connection-status"><span class="indicator" aria-hidden="true"></span><span id="status-label">Connecting…</span></div><div id="connection-detail">Checking IDG</div></div></main><section id="page-downloads" class="batch" aria-labelledby="batch-title" hidden>
+  <div class="batch-header">
+    <div><h1 id="batch-title">Files on this page</h1><p id="batch-count" class="batch-count"></p></div>
+    <button id="batch-refresh" class="subtle" type="button">Scan again</button>
+  </div>
+  <label id="batch-all-label" class="batch-all" hidden><input id="batch-all" type="checkbox">Select all</label>
+  <ul id="batch-list" class="batch-list" aria-label="Detected files"></ul>
+  <div class="batch-footer">
+    <button id="batch-send" class="primary" type="button" disabled>Download selected</button>
+    <p id="batch-message" class="batch-message" role="status"></p>
+  </div>
+</section>
+<section class="site" aria-label="Current website"><div class="site-heading">CURRENT WEBSITE</div><div id="site-host">Checking website…</div><div id="site-status" role="status" aria-live="polite"></div><button id="site-toggle" type="button" aria-pressed="false" disabled>Pause on this website</button><button id="batch-discover" type="button" hidden>Find files on this page</button><p class="hint">Pausing hides IDG buttons and leaves downloads with your browser. Other websites keep working.</p></section><section id="page-check" class="site" hidden><div id="page-status" role="status"></div><button id="page-reload" type="button" hidden>Refresh this page</button><details><summary>Page diagnostics</summary><pre id="page-diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px"></pre><button id="copy-diagnostics" type="button">Copy diagnostics</button></details></section><script src="page-batch.js"></script><script src="popup.js"></script></body>
 </html>

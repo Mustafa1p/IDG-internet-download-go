@@ -1,3 +1,9 @@
+## 1.6.10 - 2026-11-29
+
+- Add Files on this page to the browser extension. Detect direct links, plain-text download lists, and multipart archive links. Show available sizes and send only the selected files to the desktop queue.
+- Resolve exposed file targets from supported host pages. Keep failed handoffs available to retry and offer a link to the file page when the host requires attention.
+- Update the README artwork and Windows, installer, tray, and extension icons.
+
 ## 1.6.9 - 2026-11-27
 
 - Route Vimeo video pages and embedded players to Vimeo's player URL while retaining unlisted access hashes and the embedding page's referrer.

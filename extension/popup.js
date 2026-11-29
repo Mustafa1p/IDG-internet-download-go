@@ -14,13 +14,16 @@ function renderSite(state) {
   siteToggle.textContent = paused ? "Resume on this website" : "Pause on this website";
   siteToggle.setAttribute("aria-pressed", String(paused));
   siteToggle.disabled = !state.site;
+  document.getElementById("batch-discover").hidden = !state.site || !state.enabled;
 }
 async function refreshSite() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     currentTabId = tab?.id;
     void refreshPageCheck(tab);
-    renderSite(await chrome.runtime.sendMessage({ type: "getSiteStatus", tabId: currentTabId }));
+    const state = await chrome.runtime.sendMessage({ type: "getSiteStatus", tabId: currentTabId });
+    renderSite(state);
+    if (state.site && state.enabled) void scanCurrentPageFiles(currentTabId);
   } catch {
     siteHost.textContent = "Website unavailable";
     siteToggle.disabled = true;
