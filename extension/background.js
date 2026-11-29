@@ -9,6 +9,8 @@
  *  3. Cancels only after acceptance; resumes on failure
  */
 
+importScripts("page-links.js");
+
 const API_BASE        = "http://127.0.0.1:17843";
 const MIN_SIZE_BYTES  = 1024 * 100;   // ignore files < 100 KB
 
@@ -312,7 +314,7 @@ function magnetUrl(value) {
   } catch { return false; }
 }
 
-async function sendDownloadRequest(url, filename, referrer, userAgent, postData, knownTorrent = false) {
+async function sendDownloadRequest(url, filename, referrer, userAgent, postData, knownTorrent = false, showDialog = true) {
   const magnet = magnetUrl(url);
   if (!magnet && !validUrl(url)) return { ok: false, error: "Use an HTTP, HTTPS, or BitTorrent magnet link." };
   const torrent = knownTorrent || magnet || /\.torrent$/i.test(filename || "") || /\.torrent$/i.test(new URL(url).pathname);
@@ -342,7 +344,7 @@ async function sendDownloadRequest(url, filename, referrer, userAgent, postData,
       }
     }
   } catch {}
-  const download = { url, filename, referrer, cookies, media_cookies, user_agent: userAgent, show_dialog: true };
+  const download = { url, filename, referrer, cookies, media_cookies, user_agent: userAgent, show_dialog: showDialog };
   if (torrent) download.torrent = true;
   if (typeof postData === "string") {
     if (postData.length > 65536) return { ok: false, error: "Download form is too large." };
@@ -460,14 +462,188 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+/* Keep selected links tied to the page that supplied them. */
+const pageDownloads = new Map();
+const maxSizeChecks = 40;
+
+async function scanPageDownloads(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!siteStatus(tab.url).enabled) throw new Error("Enable IDG on this page to detect files.");
+  const scan = await chrome.tabs.sendMessage(tabId, { type: "collectPageDownloads" }, { frameId: 0 });
+  if (!scan || scan.page !== tab.url) throw new Error("The page changed. Scan it again.");
+  const entries = new Map();
+  const source = idgPageLinks.candidate(scan.page);
+  for (const raw of scan.entries.slice(0, idgPageLinks.maxLinks)) {
+    const entry = idgPageLinks.candidate(raw.url, raw.name);
+    if (!entry || entries.has(entry.url) || isSitePaused(entry.url) || isTokenDownload(entry.url) || browserPosted(entry.url)) continue;
+    entry.size = Number.isSafeInteger(raw.size) && raw.size >= 0 ? raw.size : null;
+    if (source?.landing && raw.referer === source.url && idgPageLinks.hostedFile(entry.url)) {
+      entry.referer = source.url;
+    }
+    entries.set(entry.url, entry);
+  }
+  const previous = pageDownloads.get(tabId);
+  const sent = previous?.page === scan.page ? previous.sent : new Set();
+  if (previous?.busy) throw new Error("IDG is still sending the previous selection.");
+  const state = { page: scan.page, entries, sent, busy: false, checked: 0 };
+  pageDownloads.delete(tabId);
+  pageDownloads.set(tabId, state);
+  if (pageDownloads.size > 16) pageDownloads.delete(pageDownloads.keys().next().value);
+  return { ok: true, entries: [...entries.values()].map(entry => ({ ...entry, sent: sent.has(entry.url) })) };
+}
+
+async function getPageDownloads(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  const state = pageDownloads.get(tabId);
+  if (!state || tab.url !== state.page || !siteStatus(tab.url).enabled) {
+    throw new Error("The page changed or IDG is paused. Scan the page again.");
+  }
+  return state;
+}
+
+async function readBoundedHtml(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let html = "", bytes = 0;
+  try {
+    while (bytes < 512000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      html += decoder.decode(value.subarray(0, 512000 - bytes), { stream: true });
+      bytes += value.length;
+    }
+    return html + decoder.decode();
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+function mayCheckSize(value) {
+  const url = new URL(value);
+  // Skip token-bearing links, local hosts, and numeric IP addresses.
+  return !url.search && /\.[a-z]{2,}$/i.test(url.hostname)
+    && !/\.(?:local|internal|test|localhost)$/i.test(url.hostname);
+}
+
+async function resolvePageDownload(entry, checkSize) {
+  const metadata = { size: entry.size, target: entry.landing ? null : entry.url };
+  try {
+    if (entry.landing) {
+      const response = await fetch(entry.url, {
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(4500),
+      });
+      if (!response.ok || !/^text\/html\b/i.test(response.headers.get("content-type") || "")) return metadata;
+      metadata.target = idgPageLinks.exposedHostedFile(await readBoundedHtml(response), entry.url);
+    }
+    if (checkSize && metadata.size === null && metadata.target && mayCheckSize(metadata.target)) {
+      const response = await fetch(metadata.target, {
+        method: "HEAD", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(3500),
+      });
+      if (response.ok && !/^text\/html\b/i.test(response.headers.get("content-type") || "")) {
+        metadata.size = idgPageLinks.numericSize(response.headers.get("content-length"));
+      }
+    }
+  } catch { /* Some servers only expose metadata during the file transfer. */ }
+  return metadata;
+}
+
+async function inspectPageDownload(state, url) {
+  const entry = state.entries.get(url);
+  if (!entry) throw new Error("This file is no longer in the scan.");
+  if (!entry.inspection && state.checked < maxSizeChecks && (entry.landing || entry.size === null)) {
+    state.checked++;
+    entry.inspection = resolvePageDownload(entry, true);
+  }
+  const info = await entry.inspection;
+  return { ok: true, size: info?.size ?? entry.size, needsPage: Boolean(info && !info.target) };
+}
+
+async function resolveInBrowser(entry) {
+  let tab;
+  try {
+    // Called only for a selected, recognized file page after its HTTP lookup failed.
+    tab = await chrome.tabs.create({ url: "about:blank", active: false });
+    await chrome.tabs.update(tab.id, { url: entry.url });
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const page = await chrome.tabs.get(tab.id);
+      if (page.url && page.url !== entry.url && page.url !== "about:blank") break;
+      if (page.status === "complete" && page.url === entry.url) {
+        const scan = await chrome.tabs.sendMessage(tab.id, { type: "collectPageDownloads" }, { frameId: 0 }).catch(() => null);
+        if (scan?.page === entry.url) {
+          const file = scan.entries.find(candidate => candidate.referer === entry.url && idgPageLinks.hostedFile(candidate.url));
+          if (file) return file.url;
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  } catch { /* The user may have closed the helper tab. */ }
+  finally {
+    if (tab?.id != null) await chrome.tabs.remove(tab.id).catch(() => {});
+  }
+  return null;
+}
+
+async function sendPageDownloads(state, urls) {
+  if (state.busy) throw new Error("A selection is already being sent.");
+  if (!Array.isArray(urls) || !urls.length || urls.length > idgPageLinks.maxLinks) throw new Error("Choose files first.");
+  state.busy = true;
+  activeHandoffs++;
+  try {
+    const results = [];
+    let browserChecks = 0;
+    for (const url of new Set(urls)) {
+      const entry = state.entries.get(url);
+      if (!entry || isSitePaused(state.page) || isSitePaused(url) || isTokenDownload(url) || browserPosted(url) || !interceptEnabled) {
+        results.push({ url, ok: false, error: "This file is unavailable or paused." });
+        continue;
+      }
+      if (state.sent.has(url)) {
+        results.push({ url, ok: true });
+        continue;
+      }
+      const info = entry.landing ? await entry.inspection || await resolvePageDownload(entry, false) : { target: entry.url };
+      let target = info.target;
+      if (!target && entry.landing && browserChecks < 8) {
+        browserChecks++;
+        target = await resolveInBrowser(entry);
+      }
+      if (!target || isSitePaused(target) || isTokenDownload(target) || browserPosted(target)) {
+        entry.inspection = undefined;
+        results.push({ url, ok: false, needsPage: true, error: "Open the file page to continue." });
+        continue;
+      }
+      const referrer = entry.landing ? entry.url : entry.referer || new URL(state.page).origin + "/";
+      const result = await sendDownloadToIDG(target, entry.name === "Hosted file" ? null : entry.name,
+        referrer, navigator.userAgent, undefined, false, false);
+      if (result.ok) state.sent.add(url);
+      results.push({ url, ...result });
+    }
+    return { ok: true, results };
+  } finally {
+    activeHandoffs--;
+    state.busy = false;
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     await settingsReady;
     // Content scripts may download or read their own site state; settings belong to the popup.
-    if (sender.tab && !["download", "getSiteStatus"].includes(message.type)) return { ok: false };
+    const popup = sender.url === chrome.runtime.getURL("popup.html");
+    if (sender.tab && !popup && !["download", "getSiteStatus"].includes(message.type)) return { ok: false };
     switch (message.type) {
+      case "scanPageDownloads":
+        if (!popup) return { ok: false };
+        return scanPageDownloads(message.tabId);
+      case "inspectPageDownload":
+        if (!popup) return { ok: false };
+        return inspectPageDownload(await getPageDownloads(message.tabId), message.url);
+      case "sendPageDownloads":
+        if (!popup) return { ok: false };
+        return sendPageDownloads(await getPageDownloads(message.tabId), message.urls);
       case "getSiteStatus": {
-        const tab = sender.tab || await chrome.tabs.get(message.tabId);
+        const tab = !popup && sender.tab ? sender.tab : await chrome.tabs.get(message.tabId);
         return { ok: true, ...siteStatus(tab.url) };
       }
       case "setSitePaused": {

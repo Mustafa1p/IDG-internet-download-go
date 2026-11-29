@@ -49,6 +49,7 @@ function worker({ online = true, accepts = true, enabled = true, migrated = true
     calls.push(['post', JSON.parse(options.body)]);
     return { ok: accepts, status: accepts ? 201 : 500 };
   } });
+  context.importScripts = (...files) => files.forEach(file => vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), context));
   vm.runInContext(fs.readFileSync('extension/background.js', 'utf8'), context);
   const message = value => new Promise(resolve => events.message(value, { id: 'idg-test' }, resolve));
   return { events, calls, message, context, reports };
@@ -328,12 +329,12 @@ test('extension reload waits until browser handoffs have finished', async () => 
 
 test('popup shows pause and resume for the current site', async () => {
   const elements = {}, messages = [];
-  for (const id of ['status-label', 'connection-detail', 'site-host', 'site-status', 'site-toggle', 'page-check', 'page-status', 'page-reload', 'page-diagnostics', 'copy-diagnostics']) elements[id] = { setAttribute() {}, addEventListener(name, fn) { this[name] = fn; } };
+  for (const id of ['status-label', 'connection-detail', 'site-host', 'site-status', 'site-toggle', 'batch-discover', 'page-check', 'page-status', 'page-reload', 'page-diagnostics', 'copy-diagnostics']) elements[id] = { setAttribute() {}, addEventListener(name, fn) { this[name] = fn; } };
   const context = vm.createContext({ document: { getElementById: id => elements[id], querySelector: () => ({}) },
     chrome: { tabs: { query: async () => [{ id: 1 }] }, runtime: { sendMessage: async message => {
       messages.push(message);
       return message.type === 'getStatus' ? { serverOnline: true } : { ok: true, site: 'youtube.com', enabled: !message.paused, paused: message.paused === true };
-    } } }, setInterval() {} });
+    } } }, setInterval() {}, scanCurrentPageFiles() {}, hidePageFiles() {} });
   vm.runInContext(fs.readFileSync('extension/popup.js', 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements['status-label'].textContent, 'IDG is connected');

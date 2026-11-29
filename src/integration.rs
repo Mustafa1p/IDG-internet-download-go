@@ -19,6 +19,14 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../extension/download-form.js"),
     ),
     ("form-hook.js", include_bytes!("../extension/form-hook.js")),
+    (
+        "page-links.js",
+        include_bytes!("../extension/page-links.js"),
+    ),
+    (
+        "page-batch.js",
+        include_bytes!("../extension/page-batch.js"),
+    ),
     ("popup.js", include_bytes!("../extension/popup.js")),
     ("popup.html", include_bytes!("../extension/popup.html")),
     (

@@ -82,6 +82,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not install browser test driver" }
           node tests/extension-browser-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw "Browser form handoff regression failed" }
+          node tests/page-batch-browser-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Page file selection regression failed" }
           node tests/spotify-browser-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw "Spotify page action regression failed" }
           node tests/spotify-row-browser-smoke.cjs
